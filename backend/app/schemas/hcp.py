@@ -29,11 +29,18 @@ class HCPFields(CamelModel):
     # Managers may assign any rep in the org; for reps it is always themselves.
     assigned_user_id: int | None = Field(None, gt=0)
 
-    @field_validator("email", "phone", "qualification", "department", "state", mode="before")
+    @field_validator("email", "phone", "qualification", "department", "state", "avatar", mode="before")
     @classmethod
     def blank_to_none(cls, value):
         """Forms submit empty inputs as ''; store them as missing instead."""
         return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("avatar")
+    @classmethod
+    def validate_avatar_https(cls, value: str | None) -> str | None:
+        if value is not None and not value.lower().startswith("https://"):
+            raise ValueError("Avatar URL must start with https://")
+        return value
 
 
 class HCPCreate(HCPFields):

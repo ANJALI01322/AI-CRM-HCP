@@ -11,6 +11,7 @@ from app.agents.crm_agent import LLMNotConfigured
 from app.api.crud import scope
 from app.api.deps import RequestContext, db_session, get_context, local_today
 from app.core import config
+from app.core.rate_limit import RateLimiter
 from app.langgraph.workflow import extraction_graph
 from app.models import HCP
 from app.schemas.ai import ExtractRequest, ExtractResponse
@@ -18,6 +19,8 @@ from app.schemas.ai import ExtractRequest, ExtractResponse
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/interaction", tags=["Interaction"], dependencies=[Depends(get_context)])
+
+extract_limiter = RateLimiter(limit=20, window_seconds=60)
 
 
 @router.post("/ai/extract", response_model=ExtractResponse)
@@ -28,6 +31,7 @@ def extract_interaction(
     today: date = Depends(local_today),
 ):
     """Turn free-text visit notes into a draft interaction. Nothing is saved."""
+    extract_limiter.check(f"user:{ctx.user_id}")
     rows = db.execute(select(HCP.id, HCP.name, HCP.hospital, HCP.specialty).where(*scope(HCP, ctx)))
     hcps = [dict(r._mapping) for r in rows]
 

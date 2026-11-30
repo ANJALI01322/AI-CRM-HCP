@@ -99,3 +99,59 @@ def test_weak_or_missing_jwt_secret_disables_login_instead_of_signing(client, da
 @pytest.mark.parametrize("path", ["/api/dashboard/stats", "/api/products", "/api/team/activity", "/api/export/hcps.csv"])
 def test_data_routes_require_authentication(client, path):
     assert client.get(path).status_code == 401
+
+
+def test_avatar_must_be_https_and_payload_size_is_capped(client, data):
+    h = auth_headers(client, "manager@a.test")
+    base = {"name": "Dr. Safe", "specialty": "Cardiology", "hospital": "H", "city": "Pune"}
+    assert client.post("/api/hcps", json={**base, "avatar": "javascript:alert(1)"}, headers=h).status_code == 422
+    assert client.post("/api/hcps", json={**base, "avatar": "http://example.com/a.png"}, headers=h).status_code == 422
+    ok = client.post("/api/hcps", json={**base, "avatar": "https://example.com/a.png"}, headers=h)
+    assert ok.status_code == 201 and ok.json()["avatar"] == "https://example.com/a.png"
+
+    too_big = client.post("/api/hcps", content="{}", headers={**h, "Content-Length": "2000000"})
+    assert too_big.status_code == 413 and too_big.json()["error"] == "payload_too_large"
+
+
+def test_client_ip_prefers_trusted_edge_headers():
+    from starlette.requests import Request
+    from app.core.rate_limit import client_ip
+
+    req = Request(
+        {
+            "type": "http",
+            "headers": [
+                (b"x-forwarded-for", b"9.9.9.9"),
+                (b"x-real-ip", b"1.2.3.4"),
+            ],
+        }
+    )
+    assert client_ip(req) == "1.2.3.4"
+
+
+def test_ai_extract_endpoint_is_rate_limited(client, data, monkeypatch):
+    from app.api import interaction as interaction_api
+
+    monkeypatch.setattr(interaction_api.extract_limiter, "limit", 2)
+    monkeypatch.setattr(
+        interaction_api.extraction_graph,
+        "invoke",
+        lambda *_: {
+            "draft": {
+                "hcp_name": "Dr. Asha Rao",
+                "hospital": None,
+                "products": [],
+                "sentiment": "positive",
+                "objections": [],
+                "follow_up_date": None,
+                "summary": "Visited doctor.",
+            },
+            "match": {"hcp_id": data["hcp_a"].id, "confident": True, "candidates": []},
+            "attempts": 1,
+        },
+    )
+    h = auth_headers(client, "manager@a.test")
+    assert client.post("/api/interaction/ai/extract", json={"notes": "visit"}, headers=h).status_code == 200
+    assert client.post("/api/interaction/ai/extract", json={"notes": "visit"}, headers=h).status_code == 200
+    limited = client.post("/api/interaction/ai/extract", json={"notes": "visit"}, headers=h)
+    assert limited.status_code == 429 and limited.headers["Retry-After"]

@@ -43,7 +43,12 @@ class RateLimiter:
 
 
 def client_ip(request: Request) -> str:
-    # Vercel (and most proxies) put the original client first in X-Forwarded-For.
+    # Prefer edge-injected headers (Vercel overwrites x-real-ip / x-vercel-forwarded-for)
+    # so callers cannot bypass rate limits by spoofing X-Forwarded-For.
+    for header in ("x-real-ip", "x-vercel-forwarded-for"):
+        value = request.headers.get(header)
+        if value:
+            return value.split(",")[0].strip()
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
         return forwarded.split(",")[0].strip()

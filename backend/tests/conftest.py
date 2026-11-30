@@ -54,8 +54,10 @@ def client(engine):
 
     app.dependency_overrides[db_session] = override
     from app.api.auth import login_limiter
+    from app.api.interaction import extract_limiter
 
     login_limiter.reset()
+    extract_limiter.reset()
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()

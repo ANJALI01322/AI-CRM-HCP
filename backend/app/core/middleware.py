@@ -15,6 +15,7 @@ logger = logging.getLogger("app.access")
 
 _VALID_ID = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
 _DOC_PATHS = ("/api/docs", "/api/openapi.json")
+MAX_BODY_BYTES = 1_048_576  # 1 MiB ceiling for JSON API requests
 
 
 class RequestContextMiddleware(BaseHTTPMiddleware):
@@ -29,11 +30,27 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         token = request_id_var.set(request_id)
         started = time.perf_counter()
         try:
-            try:
-                response = await call_next(request)
-            except Exception:
-                logger.exception("Unhandled error on %s %s", request.method, request.url.path)
-                response = error_response(500, "internal_error", "Something went wrong on our side. Please try again.")
+            content_length = request.headers.get("content-length")
+            if content_length is not None:
+                try:
+                    size = int(content_length)
+                except ValueError:
+                    size = -1
+                if size < 0:
+                    response = error_response(400, "bad_request", "Invalid Content-Length header.")
+                elif size > MAX_BODY_BYTES:
+                    response = error_response(413, "payload_too_large", "Request body is too large.")
+                else:
+                    response = None
+            else:
+                response = None
+
+            if response is None:
+                try:
+                    response = await call_next(request)
+                except Exception:
+                    logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+                    response = error_response(500, "internal_error", "Something went wrong on our side. Please try again.")
             elapsed_ms = int((time.perf_counter() - started) * 1000)
             # Path only: query strings can carry search terms and other user data.
             logger.info("%s %s -> %s (%d ms)", request.method, request.url.path, response.status_code, elapsed_ms)
