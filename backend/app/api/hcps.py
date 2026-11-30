@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.api.crud import check_org_user, count, get_owned, scope, update_fields
+from app.api.crud import check_org_user, get_owned, page_total, scope, update_fields
 from app.api.deps import Clock, Pagination, RequestContext, client_clock, db_session, get_context, pagination
 from app.models import HCP, Interaction
 from app.schemas.common import Page
@@ -63,7 +63,7 @@ def list_hcps(
     hcps = db.scalars(query.limit(page.limit).offset(page.offset)).all()
     return Page(
         items=_out(db, ctx, clock, hcps),
-        total=count(db, query),
+        total=page_total(db, query, len(hcps), page.offset, page.limit),
         limit=page.limit,
         offset=page.offset,
     )

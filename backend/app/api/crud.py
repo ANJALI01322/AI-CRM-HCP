@@ -41,6 +41,13 @@ def count(db: Session, query) -> int:
     return db.scalar(select(func.count()).select_from(query.order_by(None).subquery()))
 
 
+def page_total(db: Session, query, items_len: int, offset: int, limit: int) -> int:
+    """Return total row count, skipping the extra COUNT query on a non-full first/last page."""
+    if items_len < limit and (offset == 0 or items_len > 0):
+        return offset + items_len
+    return count(db, query)
+
+
 def update_fields(obj, payload: BaseModel, required: set[str]) -> None:
     """Apply a partial update; explicit null is rejected for NOT NULL columns."""
     data = payload.model_dump(by_alias=False, exclude_unset=True)

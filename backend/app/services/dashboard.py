@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.orm import Session
 
 from app.api.crud import scope
@@ -165,17 +165,31 @@ def dashboard_stats(db: Session, ctx: RequestContext, clock: Clock) -> dict:
 
     in_scope = scope(Interaction, ctx)
     since30 = clock.days_ago(30)
+    today_start = clock.start_of(clock.today)
+    tomorrow_start = clock.start_of(clock.today + timedelta(days=1))
 
-    def count(*where) -> int:
-        return db.scalar(select(func.count()).select_from(Interaction).where(*in_scope, *where))
-
-    last30 = count(Interaction.occurred_at >= since30)
     channels = db.execute(
         select(Interaction.channel, func.count())
         .where(*in_scope, Interaction.occurred_at >= since30)
         .group_by(Interaction.channel)
         .order_by(func.count().desc())
     ).all()
+    last30 = sum(n for _, n in channels)
+
+    interactions_total, today_visits = db.execute(
+        select(
+            func.count(),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (and_(Interaction.occurred_at >= today_start, Interaction.occurred_at < tomorrow_start), 1),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+        ).where(*in_scope)
+    ).one()
     touched = sum(
         1 for i in insights.values() if i["days_since_last_visit"] is not None and i["days_since_last_visit"] <= 30
     )
@@ -199,11 +213,8 @@ def dashboard_stats(db: Session, ctx: RequestContext, clock: Clock) -> dict:
             "overdue": overdue,
             "due_now": due_today + overdue,
         },
-        "today_visits": count(
-            Interaction.occurred_at >= clock.start_of(clock.today),
-            Interaction.occurred_at < clock.start_of(clock.today + timedelta(days=1)),
-        ),
-        "interactions_total": count(),
+        "today_visits": int(today_visits or 0),
+        "interactions_total": int(interactions_total or 0),
         "interactions_last_30_days": last30,
         "coverage_last_30_days": {
             "touched": touched,

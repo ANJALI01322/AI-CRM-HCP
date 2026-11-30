@@ -1,8 +1,9 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { Activity, LogIn, UserRound, ShieldCheck, AlertCircle } from "lucide-react";
 import { login } from "../../redux/slices/authSlice";
+import api from "../../services/api";
 
 // Public demo accounts created by backend/seed.py (not secrets).
 const DEMO_ACCOUNTS = {
@@ -21,6 +22,11 @@ export default function Login() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+
+  // Wake serverless backend + DB pool while the user is on the login page.
+  useEffect(() => {
+    api.get("/health").catch(() => {});
+  }, []);
 
   const from = location.state?.from?.pathname || "/";
   if (user) return <Navigate to={from} replace />;

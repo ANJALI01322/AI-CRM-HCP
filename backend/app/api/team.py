@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import Clock, RequestContext, client_clock, db_session, require_manager
@@ -34,37 +34,50 @@ def team_activity(
         select(User).where(User.org_id == ctx.org_id, User.is_active.is_(True)).order_by(User.full_name)
     ).all()
 
-    def per_user(model, *where):
-        rows = db.execute(
-            select(model.user_id if model is not HCP else HCP.assigned_user_id, func.count())
-            .where(model.org_id == ctx.org_id, *where)
-            .group_by(model.user_id if model is not HCP else HCP.assigned_user_id)
-        )
-        return dict(rows.all())
-
-    hcps = per_user(HCP)
-    total = per_user(Interaction)
-    last30 = per_user(Interaction, Interaction.occurred_at >= clock.days_ago(30))
-    open_fu = per_user(FollowUp, FollowUp.status == "open")
-    overdue = per_user(FollowUp, FollowUp.status == "open", FollowUp.due_date < clock.today)
-    last_activity = dict(
+    hcps = dict(
         db.execute(
-            select(Interaction.user_id, func.max(Interaction.occurred_at))
+            select(HCP.assigned_user_id, func.count())
+            .where(HCP.org_id == ctx.org_id)
+            .group_by(HCP.assigned_user_id)
+        ).all()
+    )
+    since30 = clock.days_ago(30)
+    interaction_stats = {
+        uid: (int(total or 0), int(last30 or 0), last_act)
+        for uid, total, last30, last_act in db.execute(
+            select(
+                Interaction.user_id,
+                func.count(),
+                func.coalesce(func.sum(case((Interaction.occurred_at >= since30, 1), else_=0)), 0),
+                func.max(Interaction.occurred_at),
+            )
             .where(Interaction.org_id == ctx.org_id)
             .group_by(Interaction.user_id)
         ).all()
-    )
+    }
+    follow_up_stats = {
+        uid: (int(open_cnt or 0), int(overdue_cnt or 0))
+        for uid, open_cnt, overdue_cnt in db.execute(
+            select(
+                FollowUp.user_id,
+                func.count(),
+                func.coalesce(func.sum(case((FollowUp.due_date < clock.today, 1), else_=0)), 0),
+            )
+            .where(FollowUp.org_id == ctx.org_id, FollowUp.status == "open")
+            .group_by(FollowUp.user_id)
+        ).all()
+    }
     return [
         RepActivity(
             user_id=u.id,
             full_name=u.full_name,
             role=u.role,
             assigned_hcps=hcps.get(u.id, 0),
-            interactions_last_30_days=last30.get(u.id, 0),
-            interactions_total=total.get(u.id, 0),
-            last_activity=last_activity.get(u.id),
-            open_follow_ups=open_fu.get(u.id, 0),
-            overdue_follow_ups=overdue.get(u.id, 0),
+            interactions_last_30_days=interaction_stats.get(u.id, (0, 0, None))[1],
+            interactions_total=interaction_stats.get(u.id, (0, 0, None))[0],
+            last_activity=interaction_stats.get(u.id, (0, 0, None))[2],
+            open_follow_ups=follow_up_stats.get(u.id, (0, 0))[0],
+            overdue_follow_ups=follow_up_stats.get(u.id, (0, 0))[1],
         )
         for u in users
     ]

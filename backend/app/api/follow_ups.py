@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from app.api.crud import count, get_owned, scope, update_fields
+from app.api.crud import get_owned, page_total, scope, update_fields
 from app.api.deps import Pagination, RequestContext, db_session, get_context, pagination
 from app.models import HCP, FollowUp, Interaction
 from app.schemas.common import Page
@@ -47,7 +47,12 @@ def list_follow_ups(
         query = query.where(FollowUp.status == status)
     query = query.order_by(FollowUp.due_date, FollowUp.id)
     items = db.scalars(query.options(joinedload(FollowUp.hcp)).limit(page.limit).offset(page.offset)).all()
-    return Page(items=items, total=count(db, query), limit=page.limit, offset=page.offset)
+    return Page(
+        items=items,
+        total=page_total(db, query, len(items), page.offset, page.limit),
+        limit=page.limit,
+        offset=page.offset,
+    )
 
 
 @router.get("/{follow_up_id}", response_model=FollowUpOut)
